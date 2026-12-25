@@ -1,0 +1,91 @@
+# Builds the RIPTIDE website from riptide-editor/riptidecode.com and
+# publishes it with this repository's GitHub Pages, under this repository's
+# custom domain. The site is built by the website's own workflow (site.yml),
+# which its Pages workflow calls too, so both sites are the same and a change
+# to the build is made there alone.
+#
+# Runs on a push here, at the commits named in source.txt (the website's
+# workflow commits it: its own commit, then RIPTIDE's); every day, from main
+# of both; and by hand (Actions > Site mirror > Run workflow), where other
+# refs can be named. No secret is needed: both repositories are public.
+name: Site mirror
+
+on:
+  schedule:
+    - cron: "53 5 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of riptide-editor/riptidecode.com to build
+        default: main
+        type: string
+      riptide_ref:
+        description: Branch, tag or commit of RIPTIDE to take the pages from
+        default: main
+        type: string
+      publish:
+        description: Publish the site (else only build it, to check it)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  source:
+    name: Read the commits to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      site: ${{ steps.source.outputs.site }}
+      riptide: ${{ steps.source.outputs.riptide }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: source
+        env:
+          EVENT: ${{ github.event_name }}
+          SITE_REF: ${{ inputs.ref }}
+          RIPTIDE_REF: ${{ inputs.riptide_ref }}
+        run: |
+          site=$SITE_REF
+          riptide=$RIPTIDE_REF
+          if [ "$EVENT" = push ]; then
+            site=$(sed -n 1p source.txt)
+            riptide=$(sed -n 2p source.txt)
+          fi
+          echo "site=${site:-main}" >> "$GITHUB_OUTPUT"
+          echo "riptide=${riptide:-main}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build the site
+    needs: source
+    uses: riptide-editor/riptidecode.com/.github/workflows/site.yml@main
+    with:
+      ref: ${{ needs.source.outputs.site }}
+      riptide_ref: ${{ needs.source.outputs.riptide }}
+
+  deploy:
+    name: Publish
+    needs: build
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
